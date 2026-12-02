@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { resolveMachineTarget } from '$lib/apis/machines';
+	import { openMachineOutputInline, resolveToolOutputMachine } from './toolOutputFileTarget';
 	// Keep keys in nested template expressions visible to i18next-parser.
 	// $i18n.t("Terminal unavailable");
 	// $i18n.t("No preview available");
@@ -10,6 +10,7 @@
 	import { toast } from 'svelte-sonner';
 	import {
 		settings,
+		chatId as mainChatId,
 		selectedMachineId as mainMachineId,
 		showTabs,
 		showFileNavPath,
@@ -28,7 +29,8 @@
 	export let modelId: string | null = null;
 
 	const i18n = getContext<Writable<i18nType>>('i18n');
-	const selectedMachineId = getChatContext().selectedMachineId ?? mainMachineId;
+	const chatContext = getChatContext();
+	const selectedMachineId = chatContext.selectedMachineId ?? mainMachineId;
 
 	export let expanded = true;
 	let loading = false;
@@ -63,15 +65,10 @@
 	$: path = String(fileId ? item.name : item?.full_path || item?.path || '');
 	$: name = String(item?.name || path.split('/').filter(Boolean).at(-1) || 'file');
 	$: targetPage = normalizeDocumentTargetPage(item?.page);
-	$: selector = item?.machine_selector ?? item?.terminal_selector; // terminal_selector: saved before the rename
-	// Follows the machine menu: the card only reaches its file while that machine is selected.
-	$: machine =
-		selector && $selectedMachineId === selector
-			? resolveMachineTarget(selector, $machines ?? [], localStorage.token, {
-					chatId,
-					modelId: item?.model_id ?? modelId
-				})
-			: null;
+	$: machine = resolveToolOutputMachine(item, $machines ?? [], localStorage.token, {
+		chatId,
+		modelId
+	});
 	$: unavailable = !machine && !fileId;
 	$: previewKey = fileId || (machine ? `${machine.baseUrl}|${machine.key}|${path}|${chatId}` : '');
 
@@ -205,6 +202,18 @@
 
 	function openInFiles() {
 		if (unavailable || !path) return;
+		if (
+			machine &&
+			openMachineOutputInline(
+				machine.selector,
+				$selectedMachineId,
+				chatContext.chatId === mainChatId,
+				machine.context.modelId
+			)
+		) {
+			expanded = true;
+			return;
+		}
 		showTabs.set(true);
 		showFileNavPath.set(targetPage ? { path, page: targetPage } : path);
 	}
