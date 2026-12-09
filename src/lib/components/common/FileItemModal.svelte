@@ -381,7 +381,7 @@
 
 				{#if isImage}
 					<div class="relative w-full max-h-[70vh] overflow-hidden">
-						<div class="absolute top-2 right-2 z-10">
+						<div class="absolute top-2 end-2 z-10">
 							<Tooltip content={$i18n.t('Reset view')}>
 								<button
 									aria-label={$i18n.t('Reset view')}
@@ -404,7 +404,7 @@
 					</div>
 				{:else if selectedTab === ''}
 					{#if item?.file?.data}
-						{@const rawContent = (item?.file?.data?.content ?? '').trim() || 'No content'}
+						{@const rawContent = (item?.file?.data?.content ?? '').trim() || $i18n.t('No content')}
 						{@const isTruncated =
 							($settings?.renderMarkdownInPreviews ?? true) &&
 							rawContent.length > CONTENT_PREVIEW_LIMIT &&
@@ -434,7 +434,7 @@
 							</div>
 						{/if}
 					{:else if item?.content}
-						{@const rawContent = (item?.content ?? '').trim() || 'No content'}
+						{@const rawContent = (item?.content ?? '').trim() || $i18n.t('No content')}
 						{@const isTruncated =
 							($settings?.renderMarkdownInPreviews ?? true) &&
 							rawContent.length > CONTENT_PREVIEW_LIMIT &&
@@ -530,7 +530,7 @@
 						{/if}
 					{:else}
 						<div class="max-h-96 overflow-scroll scrollbar-hidden text-xs whitespace-pre-wrap">
-							{(item?.file?.data?.content ?? '').trim() || 'No content'}
+							{(item?.file?.data?.content ?? '').trim() || $i18n.t('No content')}
 						</div>
 					{/if}
 				{/if}

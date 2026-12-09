@@ -2,6 +2,10 @@ import { afterEach, expect, test, vi } from 'vitest';
 
 vi.mock('$lib/constants', () => ({ WEBUI_API_BASE_URL: 'https://chat.test/api/v1' }));
 vi.mock('$lib/utils', () => ({ splitStream: vi.fn() }));
+vi.mock('$lib/stores', async () => {
+	const { writable } = await import('svelte/store');
+	return { socket: writable(null) };
+});
 
 import { uploadFile } from './index';
 
@@ -63,4 +67,24 @@ test('HTML proxy errors identify the HTTP error instead of failing JSON parsing'
 	await expect(
 		uploadFile('test-token', new File(['data'], 'data.csv'), null, false)
 	).rejects.toContain('413');
+});
+
+test('processed uploads finish through the status endpoint when no socket is connected', async () => {
+	const uploaded = { id: 'processed-file', data: { status: 'pending' } };
+	const requests: string[] = [];
+	vi.stubGlobal('fetch', async (url: string) => {
+		requests.push(url);
+		return new Response(
+			JSON.stringify(url.endsWith('/process/status') ? { status: 'completed' } : uploaded)
+		);
+	});
+
+	expect(await uploadFile('test-token', new File(['data'], 'data.txt'), null, true)).toEqual({
+		id: 'processed-file',
+		data: { status: 'completed' }
+	});
+	expect(requests).toEqual([
+		'https://chat.test/api/v1/files/?process=true',
+		'https://chat.test/api/v1/files/processed-file/process/status'
+	]);
 });
