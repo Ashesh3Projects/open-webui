@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import { getChatFileUploadOptions } from './fileUploads';
 
-const python = { available: true, engine: 'pyodide', modelMetadata: [{}] };
+const python = { available: true, enabled: true, engine: 'pyodide', modelMetadata: [{}] };
 
 describe('chat document uploads', () => {
 	test('makes CSV attachments raw and enables Python even when full context was the default', () => {
@@ -29,6 +29,13 @@ describe('chat document uploads', () => {
 	test('preserves explicit unprocessed image uploads', () => {
 		expect(getChatFileUploadOptions(false, 'image/png', python)).toEqual({
 			process: false,
+			enablePython: false
+		});
+	});
+
+	test('keeps Python off when the user disabled it before attaching a document', () => {
+		expect(getChatFileUploadOptions(true, 'text/csv', { ...python, enabled: false })).toEqual({
+			process: true,
 			enablePython: false
 		});
 	});

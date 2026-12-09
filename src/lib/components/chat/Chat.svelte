@@ -4,6 +4,12 @@
 	import type { AppLayoutContext, MachineContext } from '$lib/types';
 	import { setChatContext } from './context';
 	import {
+		getChatFeatureDefaults,
+		getEmbeddedChatInitialization,
+		getFirstChatMachineId,
+		loadInitialChatMachines
+	} from './newChatDefaults';
+	import {
 		estimateTokens,
 		estimateMessagesTokens,
 		estimateUsageGrowth,
@@ -235,6 +241,7 @@
 	export let embeddedDraft: {
 		controls?: ReturnType<typeof getChatInputControls>;
 		machineId?: string | null;
+		folderMachineId?: string;
 		machineContext?: MachineContext | null;
 		chatVariables?: Record<string, any>;
 		submit?: boolean;
@@ -506,6 +513,7 @@
 	let selectedVideoModelId = '';
 	let webSearchEnabled = false;
 	let codeInterpreterEnabled = false;
+	let newChatToolDefaults = false;
 	let webSearchActive = false;
 	let showWebSearchConfirm = false;
 	let pendingWebSearchPrompt: string | null = null;
@@ -517,18 +525,10 @@
 	}
 
 	$: {
-		const currentModels = atSelectedModel?.id ? [atSelectedModel.id] : selectedModels;
-		const allModelsSupportWebSearch =
-			currentModels.filter(
-				(model) =>
-					($models ?? []).find((m) => m.id === model)?.info?.meta?.capabilities?.web_search ?? true
-			).length === currentModels.length;
-
 		webSearchActive = Boolean(
 			$config?.features?.enable_web_search &&
 			($user?.role === 'admin' || $user?.permissions?.features?.web_search) &&
-			(webSearchEnabled ||
-				(allModelsSupportWebSearch && ($settings?.webSearch ?? false) === 'always'))
+			webSearchEnabled
 		);
 	}
 
@@ -1161,6 +1161,8 @@
 
 	const initEmbeddedDraft = async () => {
 		const signal = startChatLoad();
+		const initialization = getEmbeddedChatInitialization(embeddedDraft);
+		newChatToolDefaults = initialization.newChat;
 		modelDefaults = null;
 		machineContext = embeddedDraft?.machineContext ?? null;
 		clearTimeout(saveControlsTimer);
@@ -1203,12 +1205,16 @@
 			await temporaryChat.set(isTemporaryEnforced() || embeddedDraft.temporary);
 		}
 
-		if (embeddedDraft?.controls) {
-			chatVariables = embeddedDraft.chatVariables ?? {};
-			selectedMachineId.set(embeddedDraft.machineId ?? null);
-			applyChatInputControls(embeddedDraft.controls);
+		chatVariables = embeddedDraft?.chatVariables ?? {};
+		if (initialization.machineId !== undefined) {
+			selectedMachineId.set(initialization.machineId);
+			if (machineContext?.machineId !== initialization.machineId) machineContext = null;
+		} else if (newChatToolDefaults) {
+			await selectFirstChatMachine(signal);
 		}
-		await setDefaults(!!embeddedDraft?.controls);
+		if (signal.aborted) return;
+		if (initialization.preserveSelections) applyChatInputControls(embeddedDraft!.controls!);
+		await setDefaults(initialization.preserveSelections);
 		loading = false;
 		await tick();
 		if (embeddedDraft) {
@@ -1299,6 +1305,30 @@
 		return (
 			$config?.features?.enable_tool_servers === true &&
 			($machines ?? []).some((t) => !!tid && t.id === tid)
+		);
+	};
+
+	const selectFirstChatMachine = async (signal: AbortSignal) => {
+		const enabled = Boolean($config?.features?.enable_tool_servers);
+		const userId = $user?.id;
+		const token = localStorage.token;
+		const available = enabled
+			? await loadInitialChatMachines({
+					get: () => $machines,
+					load: async () =>
+						(await getMachines(token)).map((machine) => ({
+							...machine,
+							url: `${WEBUI_API_BASE_URL}/machines/${machine.id}`,
+							key: token
+						})),
+					set: (available) => machines.set(available),
+					isCurrent: () => !signal.aborted && $user?.id === userId && localStorage.token === token
+				}).catch(() => [])
+			: [];
+		if (signal.aborted || $user?.id !== userId || localStorage.token !== token || !available) return;
+		machineContext = null;
+		selectedMachineId.set(
+			getFirstChatMachineId(available, { enabled, temporary: $temporaryChat })
 		);
 	};
 
@@ -1456,23 +1486,22 @@
 				($models ?? []).find((model) => model.id === id)
 			);
 			if (!currentModels.length || currentModels.some((model) => !model)) return;
-			const supports = (feature: string) =>
-				currentModels.every((model) => model.info?.meta?.capabilities?.[feature] ?? true);
+			const { available, defaults: featureDefaults } = getChatFeatureDefaults({
+				newChat: newChatToolDefaults,
+				features: $config?.features,
+				user: $user,
+				models: currentModels,
+				webSearchAlways: ($settings?.webSearch ?? false) === 'always'
+			});
 			const featureAvailable = (
 				feature: 'web_search' | 'image_generation' | 'video_generation' | 'code_interpreter'
-			) =>
-				supports(feature) &&
-				$config?.features?.[`enable_${feature}`] &&
-				($user?.role === 'admin' || $user?.permissions?.features?.[feature]);
-			const defaultFeature = (
-				feature: 'web_search' | 'image_generation' | 'video_generation' | 'code_interpreter'
-			) =>
-				featureAvailable(feature) &&
-				currentModels.every((model) => model.info?.meta?.defaultFeatureIds?.includes(feature));
+			) => available[feature];
 			// A saved chat keeps its machine, including an explicit deselection, and a folder's machine
 			// overrides the model's.
 			const machineId =
-				(loading && $chatId) || (!history.currentId && machineIdOf($selectedFolder?.data))
+				(loading && $chatId) ||
+				(!history.currentId &&
+					(machineIdOf($selectedFolder?.data) || embeddedDraft?.folderMachineId))
 					? null
 					: metaMachineIdOf(currentModels[0]?.info?.meta);
 			const defaults: Record<string, any> = {
@@ -1499,10 +1528,10 @@
 				selectedFilterIds: [
 					...new Set(currentModels.flatMap((model) => model.info?.meta?.defaultFilterIds ?? []))
 				],
-				webSearchEnabled: !!defaultFeature('web_search'),
-				imageGenerationEnabled: !!defaultFeature('image_generation'),
-				videoGenerationEnabled: !!defaultFeature('video_generation'),
-				codeInterpreterEnabled: !!defaultFeature('code_interpreter'),
+				webSearchEnabled: featureDefaults.web_search,
+				imageGenerationEnabled: featureDefaults.image_generation,
+				videoGenerationEnabled: featureDefaults.video_generation,
+				codeInterpreterEnabled: featureDefaults.code_interpreter,
 				selectedImageModelId: currentModels.every(
 					(model) =>
 						(model.info?.meta?.imageModelId ?? '') ===
@@ -1579,7 +1608,6 @@
 			if (!currentModels.some((model) => model.info?.meta?.capabilities?.terminal ?? true)) {
 				defaults.machineId = null;
 			}
-			if (defaults.machineId) defaults.codeInterpreterEnabled = false;
 			defaultsModelIds = modelIds;
 			({
 				selectedToolIds,
@@ -3140,6 +3168,7 @@
 			showTabs.set(false);
 		const signal = startChatLoad();
 		appliedFolderDefaults = destinationFolder?.data;
+		newChatToolDefaults = true;
 		modelDefaults = null;
 		clearTimeout(saveControlsTimer);
 		await saveControls();
@@ -3273,7 +3302,7 @@
 
 		autoScroll = true;
 
-		const input = preserveInput ? { prompt, files, controls: getChatInputControls() } : null;
+		const input = preserveInput ? { prompt, files } : null;
 		// resetInput() must stay last: the selected model's defaults override the draft's selection.
 		prompt = '';
 		files = [];
@@ -3285,9 +3314,8 @@
 		// Clear the previous chat first, so its id and history don't affect the new chat's defaults.
 		await chatId.set('');
 		if (!machineIdOf(destinationFolder?.data)) {
-			selectedMachineId.set(
-				$config?.features?.enable_tool_servers ? (localStorage.selectedMachineId ?? null) : null
-			);
+			await selectFirstChatMachine(signal);
+			if (signal.aborted) return;
 		}
 		if (preserveTabs) {
 			chatIdProp = '';
@@ -3313,7 +3341,6 @@
 		// No defaults are applied yet, so setDefaults() adds the model's to what was picked.
 		modelDefaults = getChatInputControls();
 		defaultsModelIds = [];
-		if (input) applyChatInputControls(input.controls);
 		if (selectedModelIds.some((id) => id)) await setDefaults(true);
 		if (signal.aborted) return;
 		// An agent's defaults wait for the machine to list it.
@@ -3439,6 +3466,7 @@
 	// The history of a chat shown from the cache, until the server's copy replaces it.
 	let cachedHistory: typeof history | null = null;
 	const loadChat = async (signal = startChatLoad(), fresh: any = null) => {
+		newChatToolDefaults = false;
 		const switching = chatIdProp && chatIdProp !== $chatId;
 		const activeTaskIds = taskIds;
 		if (switching) {
@@ -5909,6 +5937,7 @@
 			chatVariables,
 			temporary: $temporaryChat,
 			machineId: $selectedMachineId,
+			folderMachineId: machineIdOf($selectedFolder?.data),
 			machineContext,
 			controls: getChatInputControls(),
 			prompt: text ?? '',

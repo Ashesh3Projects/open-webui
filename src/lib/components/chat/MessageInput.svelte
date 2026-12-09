@@ -985,7 +985,6 @@
 
 	let showCodeInterpreterButton = false;
 	$: showCodeInterpreterButton =
-		!$selectedMachineId &&
 		selectedModelIds.length === codeInterpreterCapableModels.length &&
 		$config?.features?.enable_code_interpreter &&
 		($_user.role === 'admin' || $_user?.permissions?.features?.code_interpreter);
@@ -1010,11 +1009,6 @@
 			toggleFilters.some((filter: { id: string }) => filter.id === id)
 		);
 		if (filterIds.length !== selectedFilterIds.length) selectedFilterIds = filterIds;
-	}
-
-	// Disable code interpreter when a machine is active (mutually exclusive)
-	$: if ($selectedMachineId && codeInterpreterEnabled) {
-		codeInterpreterEnabled = false;
 	}
 
 	const scrollToBottom = () => {
@@ -1236,6 +1230,7 @@
 			try {
 				const uploadOptions = getChatFileUploadOptions(process, file.type, {
 					available: showCodeInterpreterButton,
+					enabled: codeInterpreterEnabled,
 					engine: $config?.code?.interpreter_engine,
 					modelMetadata: selectedModelIds.map(
 						(id) => $models.find((model) => model.id === id)?.info?.meta ?? {}

@@ -3,6 +3,7 @@ export const getChatFileUploadOptions = (
 	contentType: string,
 	python: {
 		available: boolean;
+		enabled: boolean;
 		engine?: string;
 		modelMetadata: {
 			capabilities?: { builtin_tools?: boolean };
@@ -13,6 +14,7 @@ export const getChatFileUploadOptions = (
 	if (
 		process &&
 		python.available &&
+		python.enabled &&
 		python.engine === 'pyodide' &&
 		python.modelMetadata.every(
 			(meta) =>

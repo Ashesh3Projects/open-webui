@@ -10,7 +10,7 @@ export const selectMachine = (
 	chatId: string | null
 ) => {
 	selectedMachineId.set(id);
-	// New chats start on the last pick.
+	// Retain the last explicit pick for integrations that remember it.
 	if (id) localStorage.selectedMachineId = id;
 	else delete localStorage.selectedMachineId;
 	if (isSavedChatId(chatId))
